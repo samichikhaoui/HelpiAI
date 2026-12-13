@@ -10,11 +10,22 @@ from services.analytics import (
     numeric_statistics
 )
 
+from database.storage import (
+    init_database,
+    save_dataset,
+    get_datasets,
+    read_dataset
+)
+
+
 st.set_page_config(
     page_title="HelpiAI",
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+init_database()
+
 
 st.sidebar.title("HelpiAI")
 
@@ -23,17 +34,21 @@ page = st.sidebar.radio(
     ["Overview", "Assistant", "Documents", "Analytics", "Database"]
 )
 
+
+# Overview
 if page == "Overview":
+
     st.title("Overview")
     st.caption("Data and knowledge workspace")
 
     col1, col2, col3 = st.columns(3)
 
     col1.metric("Documents", 0)
-    col2.metric("Datasets", int("dataset" in st.session_state))
+    col2.metric("Datasets", len(get_datasets()))
     col3.metric("Queries", 0)
 
     st.divider()
+
     st.subheader("Recent activity")
 
     if "dataset_name" in st.session_state:
@@ -41,13 +56,22 @@ if page == "Overview":
     else:
         st.info("No recent activity.")
 
+
+# Assistant
 elif page == "Assistant":
+
     st.title("Assistant")
 
+
+# Documents
 elif page == "Documents":
+
     st.title("Documents")
 
+
+# Analytics
 elif page == "Analytics":
+
     st.title("Data Analytics")
     st.caption("Import, explore and clean your datasets.")
 
@@ -57,6 +81,7 @@ elif page == "Analytics":
     )
 
     if st.button("Load dataset", disabled=uploaded_file is None):
+
         try:
             df = load_dataset(uploaded_file)
 
@@ -67,10 +92,16 @@ elif page == "Analytics":
             st.error("Unable to read the CSV file.")
 
     if "dataset" in st.session_state:
+
         df = st.session_state.dataset
+
         summary = summarize_dataset(df)
 
         st.subheader(st.session_state.dataset_name)
+
+        if st.button("Save to database"):
+            save_dataset(df, st.session_state.dataset_name)
+            st.success("Dataset saved successfully.")
 
         col1, col2, col3, col4 = st.columns(4)
 
@@ -86,15 +117,18 @@ elif page == "Analytics":
         )
 
         with preview:
+
             st.dataframe(df.head(100))
 
         with statistics:
+
             if len(df.select_dtypes(include="number").columns) > 0:
                 st.dataframe(numeric_statistics(df))
             else:
                 st.info("No numerical columns found.")
 
         with cleaning:
+
             st.subheader("Clean dataset")
 
             remove_missing = st.checkbox(
@@ -116,11 +150,13 @@ elif page == "Analytics":
             )
 
         with visualization:
+
             numeric_columns = df.select_dtypes(
                 include="number"
             ).columns.tolist()
 
             if numeric_columns:
+
                 column = st.selectbox(
                     "Select a numerical column",
                     numeric_columns
@@ -134,8 +170,36 @@ elif page == "Analytics":
                 )
 
                 st.plotly_chart(fig)
+
             else:
                 st.info("No numerical columns available.")
 
+
+# Database
 elif page == "Database":
+
     st.title("Database")
+    st.caption("Browse your saved datasets.")
+
+    datasets = get_datasets()
+
+    if datasets.empty:
+
+        st.info("No datasets saved yet.")
+
+    else:
+
+        st.metric("Saved datasets", len(datasets))
+
+        st.dataframe(datasets)
+
+        selected_dataset = st.selectbox(
+            "Select a dataset",
+            datasets["name"].tolist()
+        )
+
+        st.subheader("Dataset preview")
+
+        df = read_dataset(selected_dataset)
+
+        st.dataframe(df)
