@@ -1,0 +1,11 @@
+device_id,temperature,humidity,power_consumption,status
+D001,23.5,45,120,normal
+D002,25.1,48,135,normal
+D003,42.8,51,210,warning
+D004,24.3,46,125,normal
+D005,58.2,55,280,critical
+D006,22.9,44,115,normal
+D007,31.4,49,160,normal
+D008,,47,140,normal
+D009,45.6,52,230,warning
+D001,23.5,45,120,normal
