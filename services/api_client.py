@@ -79,10 +79,13 @@ def delete_dataset(name):
     name = quote(name, safe="")
     return send_request("DELETE", f"/datasets/{name}")
 
-def send_message(message: str):
+def send_message(message: str, history=None):
     return send_request(
         "POST",
         "/chat",
-        json={"message": message},
+        json={
+            "message": message,
+            "history": history or []
+        },
         timeout=120.0
     )

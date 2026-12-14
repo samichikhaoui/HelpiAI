@@ -71,7 +71,6 @@ if page == "Overview":
     else:
         st.info("No recent activity.")
 
-
 # Assistant
 elif page == "Assistant":
 
@@ -96,10 +95,13 @@ elif page == "Assistant":
 
     if prompt and prompt.strip():
 
-        st.session_state.messages.append({
-            "role": "user",
-            "content": prompt
-        })
+        history = [
+            {
+                "role": message["role"],
+                "content": message["content"][:4000]
+            }
+            for message in st.session_state.messages[-6:]
+        ]
 
         with st.chat_message("user"):
             st.markdown(prompt)
@@ -108,19 +110,25 @@ elif page == "Assistant":
 
             try:
                 with st.spinner("Generating response..."):
-                    response = send_message(prompt)
+
+                    response = send_message(prompt, history)
                     answer = response["answer"]
 
                 st.markdown(answer)
 
-                st.session_state.messages.append({
-                    "role": "assistant",
-                    "content": answer
-                })
+                st.session_state.messages.extend([
+                    {
+                        "role": "user",
+                        "content": prompt
+                    },
+                    {
+                        "role": "assistant",
+                        "content": answer
+                    }
+                ])
 
             except APIError as exc:
                 st.error(str(exc))
-
 
 
 # Documents

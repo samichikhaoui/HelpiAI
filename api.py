@@ -3,6 +3,8 @@ import json
 from io import BytesIO
 from contextlib import asynccontextmanager
 
+from typing import Literal
+
 import pandas as pd
 from fastapi import FastAPI, UploadFile, HTTPException
 from pydantic import BaseModel, Field, ConfigDict
@@ -144,10 +146,22 @@ def remove_dataset(name: str):
 
     return {"message": "Dataset deleted."}
 
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     message: str = Field(min_length=1, max_length=4000)
+
+    history: list[ChatMessage] = Field(
+        default_factory=list,
+        max_length=6
+    )
+
 
 
 class ChatResponse(BaseModel):
@@ -158,7 +172,7 @@ class ChatResponse(BaseModel):
 def chat(request: ChatRequest):
 
     try:
-        answer = generate_response(request.message)
+        answer = generate_response(request.message,[message.model_dump() for message in request.history])
 
     except Exception as exc:
         status = getattr(exc, "status_code", None)
