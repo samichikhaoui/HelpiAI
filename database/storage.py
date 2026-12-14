@@ -65,13 +65,21 @@ def dataset_exists(name):
         return result is not None
 
 
-def read_dataset(name):
+def read_dataset(name, limit=100):
     table_name = get_table_name(name)
+
+    query = f'SELECT * FROM "{table_name}"'
+    params = ()
+
+    if limit is not None:
+        query += " LIMIT ?"
+        params = (limit,)
 
     with closing(sqlite3.connect(DB_PATH)) as conn:
         return pd.read_sql_query(
-            f'SELECT * FROM "{table_name}" LIMIT 100',
-            conn
+            query,
+            conn,
+            params=params
         )
 
 

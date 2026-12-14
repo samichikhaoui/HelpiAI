@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, ConfigDict
 
 from services.analytics import load_dataset
 from services.llm import generate_response
+from services.dataset_context import build_dataset_context
 
 from database.storage import (
     init_database,
@@ -162,17 +163,45 @@ class ChatRequest(BaseModel):
         max_length=6
     )
 
+    dataset_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255
+    )
+
 
 
 class ChatResponse(BaseModel):
     answer: str
 
 
+
 @app.post("/chat", response_model=ChatResponse, tags=["AI"])
 def chat(request: ChatRequest):
 
+    dataset_context = None
+
+    if request.dataset_name is not None:
+
+        if not dataset_exists(request.dataset_name):
+            raise HTTPException(
+                status_code=404,
+                detail="Dataset not found."
+            )
+
+        dataset_context = build_dataset_context(
+            request.dataset_name
+        )
+
     try:
-        answer = generate_response(request.message,[message.model_dump() for message in request.history])
+        answer = generate_response(
+            prompt=request.message,
+            history=[
+                message.model_dump()
+                for message in request.history
+            ],
+            dataset_context=dataset_context
+        )
 
     except Exception as exc:
         status = getattr(exc, "status_code", None)
@@ -196,3 +225,4 @@ def chat(request: ChatRequest):
         ) from None
 
     return ChatResponse(answer=answer)
+

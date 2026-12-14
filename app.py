@@ -80,6 +80,36 @@ elif page == "Assistant":
     if "messages" not in st.session_state:
         st.session_state.messages = []
 
+    try:
+        datasets = get_datasets()
+
+    except APIError as exc:
+        st.error(str(exc))
+        st.stop()
+
+    dataset_names = [
+        dataset["name"] for dataset in datasets
+    ]
+
+    selected_dataset = st.selectbox(
+        "Dataset context",
+        options=[None] + dataset_names,
+        format_func=lambda name: (
+            "General assistant" if name is None else name
+        )
+    )
+
+    if st.session_state.get("chat_dataset") != selected_dataset:
+        st.session_state.messages = []
+        st.session_state.chat_dataset = selected_dataset
+
+    if selected_dataset is not None:
+        st.info(f"Active dataset: {selected_dataset}")
+        st.caption(
+            "Dataset statistics and preview rows are sent to Gemini. "
+            "Use non-confidential data only."
+        )
+
     if st.button("Clear conversation"):
         st.session_state.messages = []
         st.rerun()
@@ -111,7 +141,12 @@ elif page == "Assistant":
             try:
                 with st.spinner("Generating response..."):
 
-                    response = send_message(prompt, history)
+                    response = send_message(
+                        message=prompt,
+                        history=history,
+                        dataset_name=selected_dataset
+                    )
+
                     answer = response["answer"]
 
                 st.markdown(answer)
@@ -129,7 +164,6 @@ elif page == "Assistant":
 
             except APIError as exc:
                 st.error(str(exc))
-
 
 # Documents
 elif page == "Documents":
