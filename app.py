@@ -1,4 +1,6 @@
 
+from io import BytesIO
+
 import streamlit as st
 import pandas as pd
 import plotly.express as px
@@ -10,11 +12,13 @@ from services.analytics import (
     numeric_statistics
 )
 
-from database.storage import (
-    init_database,
-    save_dataset,
+from services.api_client import (
+    APIError,
+    check_health,
     get_datasets,
-    read_dataset
+    get_dataset,
+    upload_dataset,
+    delete_dataset
 )
 
 
@@ -24,15 +28,20 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-init_database()
-
-
 st.sidebar.title("HelpiAI")
 
 page = st.sidebar.radio(
     "Workspace",
     ["Overview", "Assistant", "Documents", "Analytics", "Database"]
 )
+
+st.sidebar.divider()
+
+try:
+    check_health()
+    st.sidebar.success("Backend connected")
+except APIError:
+    st.sidebar.error("Backend offline")
 
 
 # Overview
@@ -41,18 +50,24 @@ if page == "Overview":
     st.title("Overview")
     st.caption("Data and knowledge workspace")
 
+    try:
+        dataset_count = len(get_datasets())
+    except APIError:
+        dataset_count = "Unavailable"
+
     col1, col2, col3 = st.columns(3)
 
     col1.metric("Documents", 0)
-    col2.metric("Datasets", len(get_datasets()))
+    col2.metric("Datasets", dataset_count)
     col3.metric("Queries", 0)
 
     st.divider()
-
     st.subheader("Recent activity")
 
     if "dataset_name" in st.session_state:
-        st.write(f"Dataset loaded: {st.session_state.dataset_name}")
+        st.write(
+            f"Dataset loaded: {st.session_state.dataset_name}"
+        )
     else:
         st.info("No recent activity.")
 
@@ -83,10 +98,12 @@ elif page == "Analytics":
     if st.button("Load dataset", disabled=uploaded_file is None):
 
         try:
-            df = load_dataset(uploaded_file)
+            content = uploaded_file.getvalue()
+            df = load_dataset(BytesIO(content))
 
             st.session_state.dataset = df
             st.session_state.dataset_name = uploaded_file.name
+            st.session_state.dataset_content = content
 
         except (ValueError, UnicodeError, pd.errors.ParserError):
             st.error("Unable to read the CSV file.")
@@ -94,14 +111,22 @@ elif page == "Analytics":
     if "dataset" in st.session_state:
 
         df = st.session_state.dataset
-
         summary = summarize_dataset(df)
 
         st.subheader(st.session_state.dataset_name)
 
         if st.button("Save to database"):
-            save_dataset(df, st.session_state.dataset_name)
-            st.success("Dataset saved successfully.")
+
+            try:
+                upload_dataset(
+                    st.session_state.dataset_name,
+                    st.session_state.dataset_content
+                )
+
+                st.success("Dataset saved successfully.")
+
+            except APIError as exc:
+                st.error(str(exc))
 
         col1, col2, col3, col4 = st.columns(4)
 
@@ -179,27 +204,57 @@ elif page == "Analytics":
 elif page == "Database":
 
     st.title("Database")
-    st.caption("Browse your saved datasets.")
+    st.caption("Browse and manage your saved datasets.")
 
-    datasets = get_datasets()
-
-    if datasets.empty:
-
-        st.info("No datasets saved yet.")
-
-    else:
-
-        st.metric("Saved datasets", len(datasets))
-
-        st.dataframe(datasets)
-
-        selected_dataset = st.selectbox(
-            "Select a dataset",
-            datasets["name"].tolist()
+    if "database_message" in st.session_state:
+        st.success(
+            st.session_state.pop("database_message")
         )
 
-        st.subheader("Dataset preview")
+    try:
+        datasets = get_datasets()
 
-        df = read_dataset(selected_dataset)
+        if not datasets:
+            st.info("No datasets saved yet.")
 
-        st.dataframe(df)
+        else:
+            st.metric("Saved datasets", len(datasets))
+
+            st.dataframe(pd.DataFrame(datasets))
+
+            selected_dataset = st.selectbox(
+                "Select a dataset",
+                [dataset["name"] for dataset in datasets]
+            )
+
+            data = get_dataset(selected_dataset)
+
+            st.subheader("Dataset preview")
+
+            st.dataframe(
+                pd.DataFrame(
+                    data["rows"],
+                    columns=data["columns"]
+                )
+            )
+
+            st.caption("Showing up to 100 rows.")
+
+            st.divider()
+            st.subheader("Delete dataset")
+
+            confirm = st.checkbox(
+                "I confirm that I want to delete this dataset.",
+                key=f"delete_{selected_dataset}"
+            )
+
+            if st.button("Delete dataset", disabled=not confirm):
+
+                delete_dataset(selected_dataset)
+
+                st.session_state.database_message = "Dataset deleted."
+
+                st.rerun()
+
+    except APIError as exc:
+        st.error(str(exc))
