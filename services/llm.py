@@ -5,6 +5,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from google import genai
 
+from services.prompts import build_system_prompt
+
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -20,6 +22,7 @@ def generate_response(prompt: str) -> str:
     with genai.Client(api_key=api_key) as client:
         response = client.interactions.create(
             model=MODEL,
+            system_instruction=build_system_prompt(),
             input=prompt,
             store=False
         )
@@ -29,7 +32,7 @@ def generate_response(prompt: str) -> str:
 
 if __name__ == "__main__":
     answer = generate_response(
-        "Explain what a REST API is in two sentences."
+        "What is your name and what is today's date?"
     )
 
     print(answer)
