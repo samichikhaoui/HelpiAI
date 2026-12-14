@@ -1,10 +1,25 @@
 
+import json
+from io import BytesIO
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+import pandas as pd
+from fastapi import FastAPI, UploadFile, HTTPException
 from pydantic import BaseModel
 
-from database.storage import init_database, get_datasets
+from services.analytics import load_dataset
+
+from database.storage import (
+    init_database,
+    get_datasets,
+    save_dataset,
+    read_dataset,
+    delete_dataset,
+    dataset_exists
+)
+
+
+MAX_FILE_SIZE = 10 * 1024 * 1024
 
 
 @asynccontextmanager
@@ -26,12 +41,104 @@ class DatasetInfo(BaseModel):
     row_count: int
 
 
-@app.get("/health")
+@app.get("/health", tags=["System"])
 def health_check():
     return {"status": "ok"}
 
 
-@app.get("/datasets", response_model=list[DatasetInfo])
+@app.get(
+    "/datasets",
+    response_model=list[DatasetInfo],
+    tags=["Datasets"]
+)
 def list_datasets():
     datasets = get_datasets()
     return datasets.to_dict(orient="records")
+
+
+@app.post(
+    "/datasets",
+    response_model=DatasetInfo,
+    status_code=201,
+    tags=["Datasets"]
+)
+def upload_dataset(file: UploadFile):
+    name = file.filename or ""
+
+    if not name.lower().endswith(".csv"):
+        raise HTTPException(
+            status_code=400,
+            detail="Only CSV files are supported."
+        )
+
+    if "/" in name or "\\" in name:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid file name."
+        )
+
+    if dataset_exists(name):
+        raise HTTPException(
+            status_code=409,
+            detail="Dataset already exists."
+        )
+
+    content = file.file.read(MAX_FILE_SIZE + 1)
+
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail="File size exceeds the 10 MB limit."
+        )
+
+    try:
+        df = load_dataset(BytesIO(content))
+
+    except (ValueError, UnicodeError, pd.errors.ParserError):
+        raise HTTPException(
+            status_code=400,
+            detail="Unable to read the CSV file."
+        )
+
+    if df.empty:
+        raise HTTPException(
+            status_code=400,
+            detail="The dataset is empty."
+        )
+
+    save_dataset(df, name)
+
+    return {
+        "name": name,
+        "row_count": len(df)
+    }
+
+
+@app.get("/datasets/{name}", tags=["Datasets"])
+def get_dataset(name: str):
+    if not dataset_exists(name):
+        raise HTTPException(
+            status_code=404,
+            detail="Dataset not found."
+        )
+
+    df = read_dataset(name)
+
+    return {
+        "name": name,
+        "columns": df.columns.tolist(),
+        "rows": json.loads(
+            df.to_json(orient="records", double_precision=15)
+        )
+    }
+
+
+@app.delete("/datasets/{name}", tags=["Datasets"])
+def remove_dataset(name: str):
+    if not delete_dataset(name):
+        raise HTTPException(
+            status_code=404,
+            detail="Dataset not found."
+        )
+
+    return {"message": "Dataset deleted."}

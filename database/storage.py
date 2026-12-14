@@ -6,6 +6,7 @@ from contextlib import closing
 
 import pandas as pd
 
+
 DB_PATH = Path(__file__).parent / "helpiai.db"
 
 
@@ -29,7 +30,12 @@ def save_dataset(df, name):
     table_name = get_table_name(name)
 
     with closing(sqlite3.connect(DB_PATH)) as conn:
-        df.to_sql(table_name, conn, if_exists="replace", index=False)
+        df.to_sql(
+            table_name,
+            conn,
+            if_exists="replace",
+            index=False
+        )
 
         conn.execute("""
             INSERT OR REPLACE INTO datasets
@@ -43,8 +49,20 @@ def save_dataset(df, name):
 def get_datasets():
     with closing(sqlite3.connect(DB_PATH)) as conn:
         return pd.read_sql_query("""
-            SELECT name, row_count FROM datasets
+            SELECT name, row_count
+            FROM datasets
+            ORDER BY name
         """, conn)
+
+
+def dataset_exists(name):
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        result = conn.execute(
+            "SELECT 1 FROM datasets WHERE name = ?",
+            (name,)
+        ).fetchone()
+
+        return result is not None
 
 
 def read_dataset(name):
@@ -55,3 +73,24 @@ def read_dataset(name):
             f'SELECT * FROM "{table_name}" LIMIT 100',
             conn
         )
+
+
+def delete_dataset(name):
+    table_name = get_table_name(name)
+
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        result = conn.execute(
+            "DELETE FROM datasets WHERE name = ?",
+            (name,)
+        )
+
+        if result.rowcount == 0:
+            return False
+
+        conn.execute(
+            f'DROP TABLE IF EXISTS "{table_name}"'
+        )
+
+        conn.commit()
+
+        return True
