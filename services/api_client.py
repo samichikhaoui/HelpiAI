@@ -17,12 +17,12 @@ class APIError(Exception):
     pass
 
 
-def send_request(method, path, **kwargs):
+def send_request(method, path, timeout=TIMEOUT, **kwargs):
     try:
         response = httpx.request(
             method,
             f"{BASE_URL}{path}",
-            timeout=TIMEOUT,
+            timeout=timeout,
             **kwargs
         )
 
@@ -78,3 +78,11 @@ def upload_dataset(name, content):
 def delete_dataset(name):
     name = quote(name, safe="")
     return send_request("DELETE", f"/datasets/{name}")
+
+def send_message(message: str):
+    return send_request(
+        "POST",
+        "/chat",
+        json={"message": message},
+        timeout=120.0
+    )

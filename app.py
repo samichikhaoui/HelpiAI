@@ -18,9 +18,9 @@ from services.api_client import (
     get_datasets,
     get_dataset,
     upload_dataset,
-    delete_dataset
+    delete_dataset,
+    send_message
 )
-
 
 st.set_page_config(
     page_title="HelpiAI",
@@ -76,6 +76,51 @@ if page == "Overview":
 elif page == "Assistant":
 
     st.title("Assistant")
+    st.caption("Your data and knowledge assistant.")
+
+    if "messages" not in st.session_state:
+        st.session_state.messages = []
+
+    if st.button("Clear conversation"):
+        st.session_state.messages = []
+        st.rerun()
+
+    for message in st.session_state.messages:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+
+    prompt = st.chat_input(
+        "Ask a question...",
+        max_chars=4000
+    )
+
+    if prompt and prompt.strip():
+
+        st.session_state.messages.append({
+            "role": "user",
+            "content": prompt
+        })
+
+        with st.chat_message("user"):
+            st.markdown(prompt)
+
+        with st.chat_message("assistant"):
+
+            try:
+                with st.spinner("Generating response..."):
+                    response = send_message(prompt)
+                    answer = response["answer"]
+
+                st.markdown(answer)
+
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": answer
+                })
+
+            except APIError as exc:
+                st.error(str(exc))
+
 
 
 # Documents

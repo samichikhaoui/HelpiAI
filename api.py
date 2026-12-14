@@ -5,9 +5,10 @@ from contextlib import asynccontextmanager
 
 import pandas as pd
 from fastapi import FastAPI, UploadFile, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ConfigDict
 
 from services.analytics import load_dataset
+from services.llm import generate_response
 
 from database.storage import (
     init_database,
@@ -142,3 +143,42 @@ def remove_dataset(name: str):
         )
 
     return {"message": "Dataset deleted."}
+
+class ChatRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    message: str = Field(min_length=1, max_length=4000)
+
+
+class ChatResponse(BaseModel):
+    answer: str
+
+
+@app.post("/chat", response_model=ChatResponse, tags=["AI"])
+def chat(request: ChatRequest):
+
+    try:
+        answer = generate_response(request.message)
+
+    except Exception as exc:
+        status = getattr(exc, "status_code", None)
+        status = status or getattr(exc, "code", None)
+
+        if status == 429:
+            raise HTTPException(
+                status_code=429,
+                detail="Gemini rate limit reached. Try again later."
+            ) from None
+
+        if status == 503:
+            raise HTTPException(
+                status_code=503,
+                detail="Gemini is temporarily unavailable."
+            ) from None
+
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to generate an AI response."
+        ) from None
+
+    return ChatResponse(answer=answer)
