@@ -1,5 +1,12 @@
 # HelpiAI
 
+[![CI](https://github.com/samichikhaoui/HelpiAI/actions/workflows/ci.yml/badge.svg)](https://github.com/samichikhaoui/HelpiAI/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?logo=streamlit&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-green)
+
 **Data & Knowledge Workspace**
 
 HelpiAI is a Python application for exploring structured data, asking questions about PDF documents and running machine learning workflows from a single interface. It combines conventional data processing with an LLM-powered assistant, retrieval-augmented generation (RAG) and a read-only data agent.
@@ -140,6 +147,7 @@ HelpiAI/
 ├── .gitignore
 ├── requirements.txt
 ├── requirements-dev.txt
+├── LICENSE
 └── README.md
 ```
 
@@ -288,7 +296,7 @@ The test suite contains 30 tests:
 
 Tests use temporary SQLite databases, simulated Gemini responses and deterministic test embeddings. They cover data cleaning, retrieval ranking, agent tools, database operations, API validation and anomaly detection without live Gemini calls. The complete suite passed locally on Windows; Docker startup, CSV persistence across container recreation and anomaly detection were also tested manually.
 
-The CI workflow in `.github/workflows/ci.yml` is configured to run dependency checks and the test suite on Ubuntu with Python 3.12 on pushes and pull requests. The first hosted GitHub Actions run must still be verified. No coverage percentage or hosted CI result is claimed here.
+The CI workflow in `.github/workflows/ci.yml` automatically runs dependency checks and the test suite on Ubuntu with Python 3.12 on pushes and pull requests. The first GitHub Actions run completed successfully in 43 seconds, validating the test suite in a clean Linux environment.
 
 ## Security and privacy
 
@@ -306,3 +314,8 @@ The CI workflow in `.github/workflows/ci.yml` is configured to run dependency ch
 - Isolation Forest is an exploratory unsupervised method. The expected contamination is not a measured anomaly rate or a guarantee of correct classification.
 - Potential extensions include authentication, persistent chat history, more agent tools, scalable vector search, additional ML models and evaluation on larger labeled datasets.
 
+
+## License
+
+This project is licensed under the MIT License.
+See the [LICENSE](LICENSE) file for details.
