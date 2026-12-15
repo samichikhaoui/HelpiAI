@@ -15,6 +15,7 @@ from services.dataset_context import build_dataset_context
 from services.indexing import index_document
 from services.rag import answer_document_question
 from services.agent import run_agent
+from services.anomaly_detection import detect_anomalies
 
 from database.vector_store import load_chunks, list_documents
 
@@ -119,6 +120,30 @@ class AgentToolCall(BaseModel):
 class AgentResponse(BaseModel):
     answer: str
     tool_calls: list[AgentToolCall]
+
+
+class AnomalyRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    dataset_name: str = Field(min_length=1, max_length=255)
+    columns: list[str] | None = None
+
+    contamination: float = Field(
+        default=0.1,
+        gt=0,
+        le=0.5
+    )
+
+
+class AnomalyResponse(BaseModel):
+    dataset_name: str
+    features: list[str]
+    total_rows: int
+    analyzed_rows: int
+    skipped_rows: int
+    anomaly_count: int
+    contamination: float
+    results: list[dict[str, Any]]
 
 
 def handle_ai_error(exc: Exception):
@@ -406,3 +431,47 @@ def execute_agent(request: AgentRequest):
         handle_ai_error(exc)
 
     return result
+
+
+@app.post(
+    "/anomalies/run",
+    response_model=AnomalyResponse,
+    tags=["Machine Learning"]
+)
+def run_anomaly_detection(request: AnomalyRequest):
+
+    if not dataset_exists(request.dataset_name):
+        raise HTTPException(
+            status_code=404,
+            detail="Dataset not found."
+        )
+
+    df = read_dataset(
+        request.dataset_name,
+        limit=None
+    )
+
+    try:
+        result = detect_anomalies(
+            df=df,
+            columns=request.columns,
+            contamination=request.contamination
+        )
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc)
+        ) from None
+
+    result["results"] = json.loads(
+        result["results"].to_json(
+            orient="records",
+            double_precision=15
+        )
+    )
+
+    return {
+        "dataset_name": request.dataset_name,
+        **result
+    }

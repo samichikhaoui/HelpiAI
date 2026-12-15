@@ -151,3 +151,20 @@ def run_agent(
         },
         timeout=180.0
     )
+
+
+def run_anomaly_detection(
+    dataset_name: str,
+    columns: list[str] | None = None,
+    contamination: float = 0.1
+):
+    return send_request(
+        "POST",
+        "/anomalies/run",
+        json={
+            "dataset_name": dataset_name,
+            "columns": columns,
+            "contamination": contamination
+        },
+        timeout=60.0
+    )

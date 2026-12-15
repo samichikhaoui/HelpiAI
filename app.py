@@ -23,7 +23,8 @@ from services.api_client import (
     get_documents,
     upload_document,
     ask_document,
-    run_agent
+    run_agent,
+    run_anomaly_detection
 )
 
 
@@ -43,6 +44,7 @@ page = st.sidebar.radio(
         "Data Agent",
         "Documents",
         "Analytics",
+        "Machine Learning",
         "Database"
     ]
 )
@@ -65,13 +67,11 @@ if page == "Overview":
 
     try:
         dataset_count = len(get_datasets())
-
     except APIError:
         dataset_count = "Unavailable"
 
     try:
         document_count = len(get_documents())
-
     except APIError:
         document_count = "Unavailable"
 
@@ -87,30 +87,19 @@ if page == "Overview":
     st.divider()
     st.subheader("Recent activity")
 
-    if "dataset_name" in st.session_state:
-        st.write(
-            f"Dataset loaded: {st.session_state.dataset_name}"
-        )
+    activities = {
+        "dataset_name": "Dataset loaded",
+        "last_document": "Document indexed",
+        "last_agent_dataset": "Agent executed",
+        "last_ml_dataset": "Anomaly detection completed"
+    }
 
-    if "last_document" in st.session_state:
-        st.write(
-            f"Document indexed: {st.session_state.last_document}"
-        )
+    for key, label in activities.items():
 
-    if "last_agent_dataset" in st.session_state:
-        st.write(
-            f"Agent executed: "
-            f"{st.session_state.last_agent_dataset}"
-        )
+        if key in st.session_state:
+            st.write(f"{label}: {st.session_state[key]}")
 
-    if not any(
-        key in st.session_state
-        for key in [
-            "dataset_name",
-            "last_document",
-            "last_agent_dataset"
-        ]
-    ):
+    if not any(key in st.session_state for key in activities):
         st.info("No recent activity.")
 
 
@@ -125,7 +114,6 @@ elif page == "Assistant":
 
     try:
         datasets = get_datasets()
-
     except APIError as exc:
         st.error(str(exc))
         st.stop()
@@ -232,7 +220,6 @@ elif page == "Data Agent":
 
     try:
         datasets = get_datasets()
-
     except APIError as exc:
         st.error(str(exc))
         st.stop()
@@ -362,6 +349,7 @@ elif page == "Data Agent":
                         st.json(call["result"])
 
                     if "error" in call["result"]:
+
                         st.warning("Tool execution failed.")
 
                     elif "counts" in call["result"]:
@@ -469,7 +457,6 @@ elif page == "Documents":
 
     try:
         documents = get_documents()
-
     except APIError as exc:
         st.error(str(exc))
         st.stop()
@@ -723,6 +710,326 @@ elif page == "Analytics":
                 st.info("No numerical columns available.")
 
 
+# Machine Learning
+elif page == "Machine Learning":
+
+    st.title("Machine Learning")
+
+    st.caption(
+        "Unsupervised anomaly detection using Isolation Forest."
+    )
+
+    st.info(
+        "All calculations run locally. "
+        "No data is sent to Gemini."
+    )
+
+    try:
+        datasets = get_datasets()
+
+    except APIError as exc:
+        st.error(str(exc))
+        st.stop()
+
+    if not datasets:
+
+        st.info(
+            "No datasets available. "
+            "Import and save a CSV file from Analytics first."
+        )
+
+        st.stop()
+
+    selected_dataset = st.selectbox(
+        "Select a dataset",
+        [dataset["name"] for dataset in datasets],
+        key="ml_dataset_selector"
+    )
+
+    if (
+        st.session_state.get("active_ml_dataset")
+        != selected_dataset
+    ):
+        st.session_state.pop("ml_result", None)
+        st.session_state.active_ml_dataset = selected_dataset
+
+    try:
+        data = get_dataset(selected_dataset)
+
+        preview_df = pd.DataFrame(
+            data["rows"],
+            columns=data["columns"]
+        )
+
+    except APIError as exc:
+        st.error(str(exc))
+        st.stop()
+
+    numeric_columns = preview_df.select_dtypes(
+        include="number"
+    ).columns.tolist()
+
+    st.subheader("Model configuration")
+
+    with st.expander("About Isolation Forest"):
+
+        st.write(
+            "Isolation Forest detects unusual observations "
+            "by isolating them through random tree splits. "
+            "It does not require labeled training data."
+        )
+
+        st.caption(
+            "Higher anomaly scores indicate more unusual "
+            "observations, not probabilities."
+        )
+
+    with st.form("anomaly_detection_form"):
+
+        st.text_input(
+            "Algorithm",
+            value="Isolation Forest",
+            disabled=True
+        )
+
+        selected_columns = st.multiselect(
+            "Numerical features",
+            options=data["columns"],
+            default=numeric_columns,
+            key=f"ml_features_{selected_dataset}"
+        )
+
+        st.caption(
+            "Suggested features are inferred from the dataset "
+            "preview. Select numerical columns only. "
+            "The backend validates the full dataset."
+        )
+
+        contamination = st.slider(
+            "Expected anomaly proportion",
+            min_value=0.01,
+            max_value=0.50,
+            value=0.10,
+            step=0.01,
+            format="%.2f"
+        )
+
+        st.caption(
+            "A value of 0.10 represents an expected "
+            "anomaly proportion of 10%."
+        )
+
+        submitted = st.form_submit_button(
+            "Run anomaly detection"
+        )
+
+    if submitted:
+
+        st.session_state.pop("ml_result", None)
+
+        if not selected_columns:
+
+            st.warning(
+                "Select at least one numerical feature."
+            )
+
+        else:
+
+            try:
+                with st.spinner("Training Isolation Forest..."):
+
+                    result = run_anomaly_detection(
+                        dataset_name=selected_dataset,
+                        columns=selected_columns,
+                        contamination=contamination
+                    )
+
+                st.session_state.ml_result = result
+
+                st.session_state.last_ml_dataset = (
+                    selected_dataset
+                )
+
+            except APIError as exc:
+                st.error(str(exc))
+
+    if "ml_result" in st.session_state:
+
+        result = st.session_state.ml_result
+
+        results_df = pd.DataFrame(result["results"])
+
+        anomalies = results_df[
+            results_df["is_anomaly"]
+        ]
+
+        st.divider()
+        st.subheader("Detection results")
+
+        st.caption(
+            f"Dataset: {result['dataset_name']} | "
+            f"Contamination: {result['contamination']:.0%}"
+        )
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        col1.metric(
+            "Total rows",
+            result["total_rows"]
+        )
+
+        col2.metric(
+            "Analyzed rows",
+            result["analyzed_rows"]
+        )
+
+        col3.metric(
+            "Skipped rows",
+            result["skipped_rows"]
+        )
+
+        col4.metric(
+            "Detected anomalies",
+            result["anomaly_count"]
+        )
+
+        anomaly_rate = (
+            result["anomaly_count"]
+            / result["analyzed_rows"]
+        )
+
+        st.write(
+            f"Detected anomaly rate: {anomaly_rate:.1%}"
+        )
+
+        st.caption(
+            "Rows with missing or infinite feature values "
+            "are excluded. Duplicate rows are retained. "
+            "The original dataset is not modified."
+        )
+
+        st.divider()
+        st.subheader("Anomaly visualization")
+
+        features = result["features"]
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+
+            x_column = st.selectbox(
+                "X-axis",
+                features,
+                key="ml_x_axis"
+            )
+
+        with col2:
+
+            y_options = features + ["anomaly_score"]
+
+            y_column = st.selectbox(
+                "Y-axis",
+                y_options,
+                index=len(features) - 1
+                if len(features) > 1
+                else len(features),
+                key="ml_y_axis"
+            )
+
+        plot_df = pd.DataFrame({
+            "x": results_df[x_column],
+            "y": results_df[y_column],
+            "classification": results_df["is_anomaly"].map({
+                True: "Anomaly",
+                False: "Normal"
+            }),
+            "score": results_df["anomaly_score"]
+        })
+
+        fig = px.scatter(
+            plot_df,
+            x="x",
+            y="y",
+            color="classification",
+            color_discrete_map={
+                "Normal": "#79C4F5",
+                "Anomaly": "#FF6464"
+            },
+            hover_data=["score"],
+            labels={
+                "x": x_column,
+                "y": y_column,
+                "classification": "Classification",
+                "score": "Anomaly score"
+            },
+            title="Anomaly distribution"
+        )
+
+        fig.update_traces(
+            marker=dict(size=11, opacity=0.8)
+        )
+
+        st.plotly_chart(fig, key="ml_scatter")
+
+        st.subheader("Anomaly score ranking")
+
+        ranking_df = pd.DataFrame({
+            "rank": range(1, len(results_df) + 1),
+            "score": results_df["anomaly_score"].to_numpy(),
+            "classification": plot_df[
+                "classification"
+            ].to_numpy()
+        })
+
+        fig = px.bar(
+            ranking_df.head(100),
+            x="rank",
+            y="score",
+            color="classification",
+            color_discrete_map={
+                "Normal": "#79C4F5",
+                "Anomaly": "#FF6464"
+            },
+            labels={
+                "rank": "Observation rank",
+                "score": "Anomaly score",
+                "classification": "Classification"
+            }
+        )
+
+        st.plotly_chart(fig, key="ml_ranking")
+
+        st.caption(
+            "Showing up to 100 observations ranked "
+            "by anomaly score."
+        )
+
+        st.divider()
+
+        anomalies_tab, all_results_tab = st.tabs([
+            "Detected anomalies",
+            "All analyzed rows"
+        ])
+
+        with anomalies_tab:
+
+            if anomalies.empty:
+                st.success("No anomalies detected.")
+
+            else:
+                st.dataframe(anomalies)
+
+        with all_results_tab:
+            st.dataframe(results_df)
+
+        st.download_button(
+            "Download anomaly detection results",
+            data=results_df.to_csv(index=False),
+            file_name="anomaly_results.csv",
+            mime="text/csv"
+        )
+
+
 # Database
 elif page == "Database":
 
@@ -786,6 +1093,7 @@ elif page == "Database":
                 )
 
                 st.session_state.pop("agent_result", None)
+                st.session_state.pop("ml_result", None)
 
                 st.rerun()
 
