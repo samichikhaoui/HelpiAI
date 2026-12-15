@@ -136,3 +136,18 @@ def ask_document(
         },
         timeout=120.0
     )
+
+
+def run_agent(
+    question: str,
+    dataset_name: str
+):
+    return send_request(
+        "POST",
+        "/agent/run",
+        json={
+            "question": question,
+            "dataset_name": dataset_name
+        },
+        timeout=180.0
+    )

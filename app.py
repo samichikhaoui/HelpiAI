@@ -22,7 +22,8 @@ from services.api_client import (
     send_message,
     get_documents,
     upload_document,
-    ask_document
+    ask_document,
+    run_agent
 )
 
 
@@ -36,7 +37,14 @@ st.sidebar.title("HelpiAI")
 
 page = st.sidebar.radio(
     "Workspace",
-    ["Overview", "Assistant", "Documents", "Analytics", "Database"]
+    [
+        "Overview",
+        "Assistant",
+        "Data Agent",
+        "Documents",
+        "Analytics",
+        "Database"
+    ]
 )
 
 st.sidebar.divider()
@@ -71,7 +79,10 @@ if page == "Overview":
 
     col1.metric("Documents", document_count)
     col2.metric("Datasets", dataset_count)
-    col3.metric("Queries", st.session_state.get("query_count", 0))
+    col3.metric(
+        "Queries",
+        st.session_state.get("query_count", 0)
+    )
 
     st.divider()
     st.subheader("Recent activity")
@@ -86,9 +97,19 @@ if page == "Overview":
             f"Document indexed: {st.session_state.last_document}"
         )
 
-    if (
-        "dataset_name" not in st.session_state
-        and "last_document" not in st.session_state
+    if "last_agent_dataset" in st.session_state:
+        st.write(
+            f"Agent executed: "
+            f"{st.session_state.last_agent_dataset}"
+        )
+
+    if not any(
+        key in st.session_state
+        for key in [
+            "dataset_name",
+            "last_document",
+            "last_agent_dataset"
+        ]
     ):
         st.info("No recent activity.")
 
@@ -195,6 +216,201 @@ elif page == "Assistant":
                 st.error(str(exc))
 
 
+# Data Agent
+elif page == "Data Agent":
+
+    st.title("Data Agent")
+    st.caption(
+        "Analyze datasets using AI-selected Python tools."
+    )
+
+    st.caption(
+        "The agent uses read-only tools. Dataset metadata "
+        "and tool results are sent to Gemini. "
+        "Use non-confidential data only."
+    )
+
+    try:
+        datasets = get_datasets()
+
+    except APIError as exc:
+        st.error(str(exc))
+        st.stop()
+
+    if not datasets:
+
+        st.info(
+            "No datasets available. "
+            "Import and save a CSV file from Analytics first."
+        )
+
+    else:
+
+        selected_dataset = st.selectbox(
+            "Select a dataset",
+            [dataset["name"] for dataset in datasets],
+            key="agent_dataset_selector"
+        )
+
+        if (
+            st.session_state.get("active_agent_dataset")
+            != selected_dataset
+        ):
+            st.session_state.pop("agent_result", None)
+            st.session_state.active_agent_dataset = (
+                selected_dataset
+            )
+
+        with st.expander("Available tools"):
+
+            st.markdown(
+                "**Category counts** — Count occurrences "
+                "of values in a column."
+            )
+
+            st.markdown(
+                "**Filtered mean** — Calculate the average "
+                "of a numerical column after filtering rows."
+            )
+
+            st.caption(
+                "Calculations use the original dataset, "
+                "including duplicate rows."
+            )
+
+        with st.form("agent_question_form"):
+
+            question = st.text_area(
+                "Question",
+                placeholder="Ask a question about this dataset...",
+                max_chars=4000
+            )
+
+            submitted = st.form_submit_button("Run agent")
+
+        if submitted:
+
+            st.session_state.pop("agent_result", None)
+
+            if not question.strip():
+
+                st.warning("Please enter a question.")
+
+            else:
+
+                try:
+                    with st.spinner("Running data agent..."):
+
+                        result = run_agent(
+                            question=question,
+                            dataset_name=selected_dataset
+                        )
+
+                    st.session_state.agent_result = {
+                        "question": question,
+                        "answer": result["answer"],
+                        "tool_calls": result["tool_calls"]
+                    }
+
+                    st.session_state.last_agent_dataset = (
+                        selected_dataset
+                    )
+
+                    st.session_state.query_count = (
+                        st.session_state.get("query_count", 0) + 1
+                    )
+
+                except APIError as exc:
+                    st.error(str(exc))
+
+        if "agent_result" in st.session_state:
+
+            result = st.session_state.agent_result
+
+            st.divider()
+
+            with st.chat_message("user"):
+                st.markdown(result["question"])
+
+            with st.chat_message("assistant"):
+                st.markdown(result["answer"])
+
+            st.subheader("Executed tools")
+
+            tool_calls = result["tool_calls"]
+
+            st.metric("Tool calls", len(tool_calls))
+
+            if not tool_calls:
+                st.info("No tools were executed.")
+
+            for index, call in enumerate(tool_calls, start=1):
+
+                with st.expander(
+                    f"Tool {index} — {call['name']}",
+                    expanded=True
+                ):
+
+                    arguments, output = st.columns(2)
+
+                    with arguments:
+                        st.markdown("**Arguments**")
+                        st.json(call["arguments"])
+
+                    with output:
+                        st.markdown("**Result**")
+                        st.json(call["result"])
+
+                    if "error" in call["result"]:
+                        st.warning("Tool execution failed.")
+
+                    elif "counts" in call["result"]:
+
+                        counts = pd.DataFrame(
+                            call["result"]["counts"]
+                        )
+
+                        if not counts.empty:
+
+                            counts["value"] = (
+                                counts["value"].fillna("(Missing)")
+                            )
+
+                            fig = px.bar(
+                                counts,
+                                x="value",
+                                y="count",
+                                title="Category distribution",
+                                labels={
+                                    "value": "Category",
+                                    "count": "Count"
+                                }
+                            )
+
+                            st.plotly_chart(
+                                fig,
+                                key=f"agent_chart_{index}"
+                            )
+
+                    elif "mean" in call["result"]:
+
+                        mean = call["result"]["mean"]
+
+                        col1, col2 = st.columns(2)
+
+                        col1.metric(
+                            "Calculated mean",
+                            f"{mean:.2f}"
+                            if mean is not None
+                            else "Unavailable"
+                        )
+
+                        col2.metric(
+                            "Matching rows",
+                            call["result"]["matching_rows"]
+                        )
+
+
 # Documents
 elif page == "Documents":
 
@@ -249,7 +465,6 @@ elif page == "Documents":
             st.error(str(exc))
 
     st.divider()
-
     st.subheader("Indexed documents")
 
     try:
@@ -318,13 +533,13 @@ elif page == "Documents":
 
         if submitted:
 
+            st.session_state.pop("document_result", None)
+
             if not question.strip():
 
                 st.warning("Please enter a question.")
 
             else:
-
-                st.session_state.pop("document_result", None)
 
                 try:
                     with st.spinner(
@@ -365,7 +580,6 @@ elif page == "Documents":
             st.subheader("Retrieved sources")
 
             if not result["sources"]:
-
                 st.info("No sources retrieved.")
 
             for source in result["sources"]:
@@ -570,6 +784,8 @@ elif page == "Database":
                 st.session_state.database_message = (
                     "Dataset deleted."
                 )
+
+                st.session_state.pop("agent_result", None)
 
                 st.rerun()
 

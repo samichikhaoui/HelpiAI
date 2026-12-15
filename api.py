@@ -2,7 +2,7 @@
 import json
 from io import BytesIO
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Literal, Any
 
 import pandas as pd
 from fastapi import FastAPI, UploadFile, HTTPException
@@ -14,6 +14,7 @@ from services.llm import generate_response
 from services.dataset_context import build_dataset_context
 from services.indexing import index_document
 from services.rag import answer_document_question
+from services.agent import run_agent
 
 from database.vector_store import load_chunks, list_documents
 
@@ -100,6 +101,24 @@ class DocumentSource(BaseModel):
 class DocumentAnswer(BaseModel):
     answer: str
     sources: list[DocumentSource]
+
+
+class AgentRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=4000)
+    dataset_name: str = Field(min_length=1, max_length=255)
+
+
+class AgentToolCall(BaseModel):
+    name: str
+    arguments: Any
+    result: dict[str, Any]
+
+
+class AgentResponse(BaseModel):
+    answer: str
+    tool_calls: list[AgentToolCall]
 
 
 def handle_ai_error(exc: Exception):
@@ -356,6 +375,31 @@ def ask_document(request: DocumentQuestion):
             question=request.question,
             document_name=request.document_name,
             top_k=request.top_k
+        )
+
+    except Exception as exc:
+        handle_ai_error(exc)
+
+    return result
+
+
+@app.post(
+    "/agent/run",
+    response_model=AgentResponse,
+    tags=["Agent"]
+)
+def execute_agent(request: AgentRequest):
+
+    if not dataset_exists(request.dataset_name):
+        raise HTTPException(
+            status_code=404,
+            detail="Dataset not found."
+        )
+
+    try:
+        result = run_agent(
+            question=request.question,
+            dataset_name=request.dataset_name
         )
 
     except Exception as exc:
