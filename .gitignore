@@ -8,3 +8,4 @@ data/
 uploads/
 .pytest_cache/
 .vscode/
+assets/sample.pdf

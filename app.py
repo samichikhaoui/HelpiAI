@@ -19,8 +19,12 @@ from services.api_client import (
     get_dataset,
     upload_dataset,
     delete_dataset,
-    send_message
+    send_message,
+    get_documents,
+    upload_document,
+    ask_document
 )
+
 
 st.set_page_config(
     page_title="HelpiAI",
@@ -40,6 +44,7 @@ st.sidebar.divider()
 try:
     check_health()
     st.sidebar.success("Backend connected")
+
 except APIError:
     st.sidebar.error("Backend offline")
 
@@ -52,14 +57,21 @@ if page == "Overview":
 
     try:
         dataset_count = len(get_datasets())
+
     except APIError:
         dataset_count = "Unavailable"
 
+    try:
+        document_count = len(get_documents())
+
+    except APIError:
+        document_count = "Unavailable"
+
     col1, col2, col3 = st.columns(3)
 
-    col1.metric("Documents", 0)
+    col1.metric("Documents", document_count)
     col2.metric("Datasets", dataset_count)
-    col3.metric("Queries", 0)
+    col3.metric("Queries", st.session_state.get("query_count", 0))
 
     st.divider()
     st.subheader("Recent activity")
@@ -68,8 +80,18 @@ if page == "Overview":
         st.write(
             f"Dataset loaded: {st.session_state.dataset_name}"
         )
-    else:
+
+    if "last_document" in st.session_state:
+        st.write(
+            f"Document indexed: {st.session_state.last_document}"
+        )
+
+    if (
+        "dataset_name" not in st.session_state
+        and "last_document" not in st.session_state
+    ):
         st.info("No recent activity.")
+
 
 # Assistant
 elif page == "Assistant":
@@ -104,7 +126,9 @@ elif page == "Assistant":
         st.session_state.chat_dataset = selected_dataset
 
     if selected_dataset is not None:
+
         st.info(f"Active dataset: {selected_dataset}")
+
         st.caption(
             "Dataset statistics and preview rows are sent to Gemini. "
             "Use non-confidential data only."
@@ -115,6 +139,7 @@ elif page == "Assistant":
         st.rerun()
 
     for message in st.session_state.messages:
+
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
 
@@ -162,13 +187,206 @@ elif page == "Assistant":
                     }
                 ])
 
+                st.session_state.query_count = (
+                    st.session_state.get("query_count", 0) + 1
+                )
+
             except APIError as exc:
                 st.error(str(exc))
+
 
 # Documents
 elif page == "Documents":
 
     st.title("Documents")
+    st.caption("Upload, index and explore your documents.")
+
+    st.subheader("Import document")
+
+    st.caption(
+        "PDF text is sent to Gemini for embedding generation "
+        "and document question answering. "
+        "Use non-confidential documents only."
+    )
+
+    uploaded_pdf = st.file_uploader(
+        "Upload a PDF file",
+        type=["pdf"]
+    )
+
+    st.caption(
+        "Maximum file size: 10 MB. "
+        "Maximum indexed chunks: 30 per document. "
+        "Uploading an existing filename replaces its index."
+    )
+
+    if st.button(
+        "Index document",
+        disabled=uploaded_pdf is None
+    ):
+
+        try:
+            with st.spinner("Indexing document..."):
+
+                result = upload_document(
+                    uploaded_pdf.name,
+                    uploaded_pdf.getvalue()
+                )
+
+            st.success(
+                f"Document indexed successfully: "
+                f"{result['pages']} pages, "
+                f"{result['chunks']} chunks."
+            )
+
+            st.session_state.last_document = (
+                result["document_name"]
+            )
+
+            st.session_state.pop("document_result", None)
+
+        except APIError as exc:
+            st.error(str(exc))
+
+    st.divider()
+
+    st.subheader("Indexed documents")
+
+    try:
+        documents = get_documents()
+
+    except APIError as exc:
+        st.error(str(exc))
+        st.stop()
+
+    if not documents:
+
+        st.info("No documents indexed yet.")
+
+    else:
+
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric("Documents", len(documents))
+
+        col2.metric(
+            "Pages",
+            sum(doc["pages"] for doc in documents)
+        )
+
+        col3.metric(
+            "Chunks",
+            sum(doc["chunks"] for doc in documents)
+        )
+
+        st.dataframe(pd.DataFrame(documents))
+
+        st.divider()
+        st.subheader("Ask your document")
+
+        selected_document = st.selectbox(
+            "Select a document",
+            [
+                doc["document_name"]
+                for doc in documents
+            ]
+        )
+
+        if (
+            st.session_state.get("active_document")
+            != selected_document
+        ):
+            st.session_state.pop("document_result", None)
+            st.session_state.active_document = selected_document
+
+        with st.form("document_question_form"):
+
+            question = st.text_area(
+                "Question",
+                placeholder="Ask a question about this document...",
+                max_chars=4000
+            )
+
+            top_k = st.slider(
+                "Number of passages to retrieve",
+                min_value=1,
+                max_value=5,
+                value=3
+            )
+
+            submitted = st.form_submit_button("Ask document")
+
+        if submitted:
+
+            if not question.strip():
+
+                st.warning("Please enter a question.")
+
+            else:
+
+                st.session_state.pop("document_result", None)
+
+                try:
+                    with st.spinner(
+                        "Searching document and generating answer..."
+                    ):
+
+                        result = ask_document(
+                            question=question,
+                            document_name=selected_document,
+                            top_k=top_k
+                        )
+
+                    st.session_state.document_result = {
+                        "question": question,
+                        "answer": result["answer"],
+                        "sources": result["sources"]
+                    }
+
+                    st.session_state.query_count = (
+                        st.session_state.get("query_count", 0) + 1
+                    )
+
+                except APIError as exc:
+                    st.error(str(exc))
+
+        if "document_result" in st.session_state:
+
+            result = st.session_state.document_result
+
+            st.divider()
+
+            with st.chat_message("user"):
+                st.markdown(result["question"])
+
+            with st.chat_message("assistant"):
+                st.markdown(result["answer"])
+
+            st.subheader("Retrieved sources")
+
+            if not result["sources"]:
+
+                st.info("No sources retrieved.")
+
+            for source in result["sources"]:
+
+                with st.expander(
+                    f"{source['document_name']} | "
+                    f"Page {source['page']} | "
+                    f"Chunk {source['chunk_id']}"
+                ):
+
+                    st.caption(
+                        f"Cosine similarity: "
+                        f"{source['score']:.4f}"
+                    )
+
+                    st.text(source["text"])
+
+            st.caption(
+                "Retrieved passages are ranked by similarity. "
+                "Scores are not confidence probabilities."
+            )
 
 
 # Analytics
@@ -182,7 +400,10 @@ elif page == "Analytics":
         type=["csv"]
     )
 
-    if st.button("Load dataset", disabled=uploaded_file is None):
+    if st.button(
+        "Load dataset",
+        disabled=uploaded_file is None
+    ):
 
         try:
             content = uploaded_file.getvalue()
@@ -236,6 +457,7 @@ elif page == "Analytics":
 
             if len(df.select_dtypes(include="number").columns) > 0:
                 st.dataframe(numeric_statistics(df))
+
             else:
                 st.info("No numerical columns found.")
 
@@ -294,6 +516,7 @@ elif page == "Database":
     st.caption("Browse and manage your saved datasets.")
 
     if "database_message" in st.session_state:
+
         st.success(
             st.session_state.pop("database_message")
         )
@@ -302,9 +525,11 @@ elif page == "Database":
         datasets = get_datasets()
 
         if not datasets:
+
             st.info("No datasets saved yet.")
 
         else:
+
             st.metric("Saved datasets", len(datasets))
 
             st.dataframe(pd.DataFrame(datasets))
@@ -335,11 +560,16 @@ elif page == "Database":
                 key=f"delete_{selected_dataset}"
             )
 
-            if st.button("Delete dataset", disabled=not confirm):
+            if st.button(
+                "Delete dataset",
+                disabled=not confirm
+            ):
 
                 delete_dataset(selected_dataset)
 
-                st.session_state.database_message = "Dataset deleted."
+                st.session_state.database_message = (
+                    "Dataset deleted."
+                )
 
                 st.rerun()
 

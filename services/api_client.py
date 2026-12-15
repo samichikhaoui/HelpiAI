@@ -18,6 +18,7 @@ class APIError(Exception):
 
 
 def send_request(method, path, timeout=TIMEOUT, **kwargs):
+
     try:
         response = httpx.request(
             method,
@@ -34,8 +35,11 @@ def send_request(method, path, timeout=TIMEOUT, **kwargs):
         ) from exc
 
     except httpx.HTTPStatusError as exc:
+
         try:
-            detail = exc.response.json().get("detail", "Request failed.")
+            detail = exc.response.json().get(
+                "detail", "Request failed."
+            )
         except (ValueError, AttributeError):
             detail = "Request failed."
 
@@ -50,6 +54,7 @@ def send_request(method, path, timeout=TIMEOUT, **kwargs):
 
     try:
         return response.json()
+
     except ValueError as exc:
         raise APIError("Invalid backend response.") from exc
 
@@ -68,6 +73,7 @@ def get_dataset(name):
 
 
 def upload_dataset(name, content):
+
     files = {
         "file": (name, content, "text/csv")
     }
@@ -78,6 +84,7 @@ def upload_dataset(name, content):
 def delete_dataset(name):
     name = quote(name, safe="")
     return send_request("DELETE", f"/datasets/{name}")
+
 
 def send_message(
     message: str,
@@ -91,6 +98,41 @@ def send_message(
             "message": message,
             "history": history or [],
             "dataset_name": dataset_name
+        },
+        timeout=120.0
+    )
+
+
+def get_documents():
+    return send_request("GET", "/documents")
+
+
+def upload_document(name, content):
+
+    files = {
+        "file": (name, content, "application/pdf")
+    }
+
+    return send_request(
+        "POST",
+        "/documents",
+        files=files,
+        timeout=300.0
+    )
+
+
+def ask_document(
+    question: str,
+    document_name: str,
+    top_k: int = 3
+):
+    return send_request(
+        "POST",
+        "/documents/ask",
+        json={
+            "question": question,
+            "document_name": document_name,
+            "top_k": top_k
         },
         timeout=120.0
     )

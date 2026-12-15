@@ -2,16 +2,20 @@
 import json
 from io import BytesIO
 from contextlib import asynccontextmanager
-
 from typing import Literal
 
 import pandas as pd
 from fastapi import FastAPI, UploadFile, HTTPException
 from pydantic import BaseModel, Field, ConfigDict
+from pypdf.errors import PdfReadError
 
 from services.analytics import load_dataset
 from services.llm import generate_response
 from services.dataset_context import build_dataset_context
+from services.indexing import index_document
+from services.rag import answer_document_question
+
+from database.vector_store import load_chunks, list_documents
 
 from database.storage import (
     init_database,
@@ -45,6 +49,82 @@ class DatasetInfo(BaseModel):
     row_count: int
 
 
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class ChatRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    message: str = Field(min_length=1, max_length=4000)
+
+    history: list[ChatMessage] = Field(
+        default_factory=list,
+        max_length=6
+    )
+
+    dataset_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255
+    )
+
+
+class ChatResponse(BaseModel):
+    answer: str
+
+
+class DocumentInfo(BaseModel):
+    document_name: str
+    pages: int
+    chunks: int
+
+
+class DocumentQuestion(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=4000)
+    document_name: str = Field(min_length=1, max_length=255)
+    top_k: int = Field(default=3, ge=1, le=5)
+
+
+class DocumentSource(BaseModel):
+    document_name: str
+    page: int
+    chunk_id: int
+    score: float
+    text: str
+
+
+class DocumentAnswer(BaseModel):
+    answer: str
+    sources: list[DocumentSource]
+
+
+def handle_ai_error(exc: Exception):
+
+    status = getattr(exc, "status_code", None)
+    status = status or getattr(exc, "code", None)
+
+    if status == 429:
+        raise HTTPException(
+            status_code=429,
+            detail="Gemini rate limit reached. Try again later."
+        ) from None
+
+    if status == 503:
+        raise HTTPException(
+            status_code=503,
+            detail="Gemini is temporarily unavailable."
+        ) from None
+
+    raise HTTPException(
+        status_code=502,
+        detail="Unable to complete the AI request."
+    ) from None
+
+
 @app.get("/health", tags=["System"])
 def health_check():
     return {"status": "ok"}
@@ -56,7 +136,9 @@ def health_check():
     tags=["Datasets"]
 )
 def list_datasets():
+
     datasets = get_datasets()
+
     return datasets.to_dict(orient="records")
 
 
@@ -67,6 +149,7 @@ def list_datasets():
     tags=["Datasets"]
 )
 def upload_dataset(file: UploadFile):
+
     name = file.filename or ""
 
     if not name.lower().endswith(".csv"):
@@ -120,6 +203,7 @@ def upload_dataset(file: UploadFile):
 
 @app.get("/datasets/{name}", tags=["Datasets"])
 def get_dataset(name: str):
+
     if not dataset_exists(name):
         raise HTTPException(
             status_code=404,
@@ -139,6 +223,7 @@ def get_dataset(name: str):
 
 @app.delete("/datasets/{name}", tags=["Datasets"])
 def remove_dataset(name: str):
+
     if not delete_dataset(name):
         raise HTTPException(
             status_code=404,
@@ -148,35 +233,11 @@ def remove_dataset(name: str):
     return {"message": "Dataset deleted."}
 
 
-class ChatMessage(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=4000)
-
-
-class ChatRequest(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-
-    message: str = Field(min_length=1, max_length=4000)
-
-    history: list[ChatMessage] = Field(
-        default_factory=list,
-        max_length=6
-    )
-
-    dataset_name: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=255
-    )
-
-
-
-class ChatResponse(BaseModel):
-    answer: str
-
-
-
-@app.post("/chat", response_model=ChatResponse, tags=["AI"])
+@app.post(
+    "/chat",
+    response_model=ChatResponse,
+    tags=["AI"]
+)
 def chat(request: ChatRequest):
 
     dataset_context = None
@@ -204,25 +265,100 @@ def chat(request: ChatRequest):
         )
 
     except Exception as exc:
-        status = getattr(exc, "status_code", None)
-        status = status or getattr(exc, "code", None)
-
-        if status == 429:
-            raise HTTPException(
-                status_code=429,
-                detail="Gemini rate limit reached. Try again later."
-            ) from None
-
-        if status == 503:
-            raise HTTPException(
-                status_code=503,
-                detail="Gemini is temporarily unavailable."
-            ) from None
-
-        raise HTTPException(
-            status_code=502,
-            detail="Unable to generate an AI response."
-        ) from None
+        handle_ai_error(exc)
 
     return ChatResponse(answer=answer)
 
+
+@app.get(
+    "/documents",
+    response_model=list[DocumentInfo],
+    tags=["Documents"]
+)
+def get_documents():
+
+    return list_documents()
+
+
+@app.post(
+    "/documents",
+    response_model=DocumentInfo,
+    status_code=201,
+    tags=["Documents"]
+)
+def upload_document(file: UploadFile):
+
+    name = file.filename or ""
+
+    if not name.lower().endswith(".pdf"):
+        raise HTTPException(
+            status_code=400,
+            detail="Only PDF files are supported."
+        )
+
+    if "/" in name or "\\" in name or len(name) > 255:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid file name."
+        )
+
+    content = file.file.read(MAX_FILE_SIZE + 1)
+
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail="File size exceeds the 10 MB limit."
+        )
+
+    try:
+        result = index_document(name, content)
+
+    except PdfReadError:
+        raise HTTPException(
+            status_code=400,
+            detail="Unable to read the PDF file."
+        ) from None
+
+    except ValueError as exc:
+
+        if str(exc) in (
+            "No readable text found in the PDF.",
+            "Document contains too many chunks."
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=str(exc)
+            ) from None
+
+        handle_ai_error(exc)
+
+    except Exception as exc:
+        handle_ai_error(exc)
+
+    return result
+
+
+@app.post(
+    "/documents/ask",
+    response_model=DocumentAnswer,
+    tags=["Documents"]
+)
+def ask_document(request: DocumentQuestion):
+
+    if not load_chunks(request.document_name):
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found."
+        )
+
+    try:
+        result = answer_document_question(
+            question=request.question,
+            document_name=request.document_name,
+            top_k=request.top_k
+        )
+
+    except Exception as exc:
+        handle_ai_error(exc)
+
+    return result
