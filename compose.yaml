@@ -1,0 +1,68 @@
+
+services:
+
+  backend:
+    build: .
+    image: helpiai:local
+    container_name: helpiai-backend
+
+    ports:
+      - "127.0.0.1:8000:8000"
+
+    env_file:
+      - .env
+
+    environment:
+      HELPIAI_DB_PATH: /app/data/helpiai.db
+
+    volumes:
+      - helpiai_data:/app/data
+
+    command:
+      - python
+      - -m
+      - uvicorn
+      - api:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  frontend:
+    image: helpiai:local
+    pull_policy: never
+    container_name: helpiai-frontend
+
+    ports:
+      - "127.0.0.1:8501:8501"
+
+    environment:
+      HELPIAI_API_URL: http://backend:8000
+
+    depends_on:
+      backend:
+        condition: service_healthy
+
+    command:
+      - python
+      - -m
+      - streamlit
+      - run
+      - app.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.headless=true
+
+volumes:
+  helpiai_data:

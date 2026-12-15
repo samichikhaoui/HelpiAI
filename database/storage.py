@@ -1,4 +1,5 @@
 
+import os
 import sqlite3
 import hashlib
 from pathlib import Path
@@ -7,10 +8,16 @@ from contextlib import closing
 import pandas as pd
 
 
-DB_PATH = Path(__file__).parent / "helpiai.db"
+DB_PATH = Path(
+    os.getenv(
+        "HELPIAI_DB_PATH",
+        str(Path(__file__).parent / "helpiai.db")
+    )
+)
 
 
 def init_database():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(DB_PATH)) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS datasets (
